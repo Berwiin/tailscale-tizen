@@ -15,7 +15,7 @@
   <privileges>
     <privilege>http://tizen.org/privilege/internet</privilege>
     <privilege>http://tizen.org/privilege/network.get</privilege>
-    <privilege>http://tizen.org/privilege/network.set</privilege>
-    <privilege>http://tizen.org/privilege/vpnservice</privilege>
+    <!-- No vpnservice here: it is partner-level, and tailscaled runs in
+         userspace-networking mode without it. -->
   </privileges>
 </manifest>

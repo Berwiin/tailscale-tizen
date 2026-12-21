@@ -6,6 +6,7 @@ using System.Net;
 using System.Net.Sockets;
 using System.Text.Json.Nodes;
 using System.Threading.Tasks;
+using QRCoder;
 using Tailscale;
 
 static class Smoke
@@ -22,6 +23,7 @@ static class Smoke
     {
         Json();
         Forwards();
+        Qr();
         await Api(args[0]);
         return _failed == 0 ? 0 : 1;
     }
@@ -50,6 +52,15 @@ static class Smoke
         Check(e.Count == 1 && e[0].LocalPort == 8096 && e[0].TargetHost == "jellyfin" && e[0].TargetPort == 80,
             "forwards survive a restart");
         File.Delete(config);
+    }
+
+    static void Qr()
+    {
+        using var gen = new QRCodeGenerator();
+        using var data = gen.CreateQrCode("https://login.tailscale.com/a/0123456789abcdef", QRCodeGenerator.ECCLevel.M);
+        using var qr = new PngByteQRCode(data);
+        byte[] png = qr.GetGraphic(20, new byte[] { 0x14, 0x14, 0x14 }, new byte[] { 0xFF, 0xFF, 0xFF }, true);
+        Check(png.Length > 100 && png[1] == 'P' && png[2] == 'N' && png[3] == 'G', "login QR code: " + png.Length + " bytes");
     }
 
     static async Task Api(string socket)

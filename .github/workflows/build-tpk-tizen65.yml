@@ -54,6 +54,8 @@ jobs:
           test -n "$f"
           cp "$f" Tailscale-tizen65-arm.tpk
           unzip -l "$f"
+          ! unzip -l "$f" | grep -E 'bin/System\.'
+          grep -oE '"Tizen.NET[^"]*/[0-9.]+"' Tailscale65/obj/project.assets.json | sort -u
           unzip -l "$f" | grep -q 'shared/res/tailscaled$'
           unzip -p "$f" shared/res/tailscaled > /tmp/tailscaled
           file /tmp/tailscaled | grep 'ARM.*statically linked'

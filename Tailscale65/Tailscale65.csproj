@@ -21,6 +21,12 @@
     <PackageReference Include="Tizen.NET.Sdk" Version="1.1.9" />
     <PackageReference Include="Tizen.NET" Version="9.0.0.*" />
     <PackageReference Include="QRCoder" Version="1.6.0" />
+    <!-- QRCoder pulls in newer copies of assemblies that .NET Core 3.1 already
+         carries. Its PNG path doesn't need them, so keep them out of the app
+         rather than risk a version conflict on the TV. -->
+    <PackageReference Include="System.Drawing.Common" Version="5.0.3" ExcludeAssets="runtime;runtimeTargets" />
+    <PackageReference Include="System.Text.Encoding.CodePages" Version="5.0.0" ExcludeAssets="runtime;runtimeTargets" />
+    <PackageReference Include="System.Runtime.CompilerServices.Unsafe" Version="5.0.0" ExcludeAssets="runtime;runtimeTargets" />
   </ItemGroup>
 
   <ItemGroup>

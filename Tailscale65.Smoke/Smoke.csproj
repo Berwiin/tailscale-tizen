@@ -9,6 +9,15 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <!-- Same exclusions as Tailscale65.csproj, so a dependency on the missing
+         assemblies would fail here too. -->
+    <PackageReference Include="QRCoder" Version="1.6.0" />
+    <PackageReference Include="System.Drawing.Common" Version="5.0.3" ExcludeAssets="runtime;runtimeTargets" />
+    <PackageReference Include="System.Text.Encoding.CodePages" Version="5.0.0" ExcludeAssets="runtime;runtimeTargets" />
+    <PackageReference Include="System.Runtime.CompilerServices.Unsafe" Version="5.0.0" ExcludeAssets="runtime;runtimeTargets" />
+  </ItemGroup>
+
+  <ItemGroup>
     <Compile Include="..\Tailscale65\*.cs" />
     <Compile Include="..\Tailscale\Forwarder.cs" />
   </ItemGroup>
