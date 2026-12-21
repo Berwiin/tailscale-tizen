@@ -129,6 +129,19 @@ make run          # launches the app
 a clean checkout does everything end-to-end. Run `make check-deps`
 first if you're not sure whether your environment is set up.
 
+### Tizen 6.5 (2022 TVs)
+
+Tizen 6.5 runs .NET Core 3.1 on 32-bit ARM, so it needs a separate build from
+`Tailscale65/`. It shares the UI code with the Tizen 8 app. Point `DOTNET` at a
+.NET Core 3.1 SDK (no workload needed) and run:
+
+```sh
+make clean
+make install run PROJECT=Tailscale65
+```
+
+The "Build Tizen 6.5 .tpk" workflow produces the same package.
+
 ### Connecting to the TV
 
 ```sh
@@ -179,6 +192,9 @@ Tailscale/                .NET (NUI) Tizen TV app
 ├── LocalApi.cs           HTTP-over-AF_UNIX client for tailscaled
 ├── lib/                  cross-compiled tailscaled lands here at build (gitignored)
 └── shared/res/           logo + icon assets
+Tailscale65/              Tizen 6.5 build of the same app (tizen90, .NET Core 3.1)
+├── LocalApi.cs           LocalAPI client without the .NET 5+ socket APIs
+└── MiniJson.cs           stand-in for System.Text.Json.Nodes
 Makefile
 NOTES.md
 ```

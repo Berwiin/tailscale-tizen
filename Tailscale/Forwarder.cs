@@ -4,7 +4,11 @@ using System.IO;
 using System.Net;
 using System.Net.Sockets;
 using System.Text;
+#if TIZEN65
+using System.Text.Json.Nodes;
+#else
 using System.Text.Json;
+#endif
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -103,7 +107,7 @@ namespace Tailscale
             try
             {
                 if (!File.Exists(_configPath)) return;
-                var list = JsonSerializer.Deserialize<List<ForwardEntry>>(File.ReadAllText(_configPath));
+                var list = Decode(File.ReadAllText(_configPath));
                 if (list != null) { _entries.Clear(); _entries.AddRange(list); }
                 _log($"forwarder: loaded {_entries.Count} forward(s)");
             }
@@ -112,9 +116,41 @@ namespace Tailscale
 
         private void Save()
         {
-            try { File.WriteAllText(_configPath, JsonSerializer.Serialize(_entries)); }
+            try { File.WriteAllText(_configPath, Encode(_entries)); }
             catch (Exception ex) { _log("forwarder: save failed: " + ex.Message); }
         }
+
+#if TIZEN65
+        private static List<ForwardEntry> Decode(string json)
+        {
+            var list = new List<ForwardEntry>();
+            if (JsonNode.Parse(json) is JsonArray items)
+                foreach (var n in items)
+                    list.Add(new ForwardEntry
+                    {
+                        LocalPort = n["LocalPort"].GetValue<int>(),
+                        TargetHost = n["TargetHost"]?.GetValue<string>(),
+                        TargetPort = n["TargetPort"].GetValue<int>(),
+                    });
+            return list;
+        }
+
+        private static string Encode(List<ForwardEntry> entries)
+        {
+            var items = new JsonArray();
+            foreach (var e in entries)
+                items.Add(new JsonObject
+                {
+                    ["LocalPort"] = e.LocalPort,
+                    ["TargetHost"] = e.TargetHost,
+                    ["TargetPort"] = e.TargetPort,
+                });
+            return items.ToJsonString();
+        }
+#else
+        private static List<ForwardEntry> Decode(string json) => JsonSerializer.Deserialize<List<ForwardEntry>>(json);
+        private static string Encode(List<ForwardEntry> entries) => JsonSerializer.Serialize(entries);
+#endif
 
         // ---- lifecycle ------------------------------------------------------
 

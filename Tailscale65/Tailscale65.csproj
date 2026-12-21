@@ -1,0 +1,35 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    Tizen 6.5 build (2022 TVs): TizenFX API level 9 on .NET Core 3.1.
+
+    The UI and app logic are shared with ../Tailscale. Only the LocalAPI
+    transport and JSON handling differ, because the Tizen 8 versions need .NET 6.
+    Builds with the .NET Core 3.1 SDK; later SDKs don't know the tizen90 TFM.
+  -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>tizen90</TargetFramework>
+    <RootNamespace>Tailscale</RootNamespace>
+    <AssemblyName>Tailscale</AssemblyName>
+    <DebugType>portable</DebugType>
+    <LangVersion>8.0</LangVersion>
+    <DefineConstants>$(DefineConstants);TIZEN65</DefineConstants>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Tizen.NET.Sdk" Version="1.1.9" />
+    <PackageReference Include="Tizen.NET" Version="9.0.0.*" />
+    <PackageReference Include="QRCoder" Version="1.6.0" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Compile Include="..\Tailscale\Program.cs" Link="Program.cs" />
+    <Compile Include="..\Tailscale\Forwarder.cs" Link="Forwarder.cs" />
+  </ItemGroup>
+
+  <!-- shared/res (logos, icon and tailscaled itself) is staged by `make build`
+       before dotnet runs: the SDK globs it during evaluation, so files created
+       by a build target would be missed. -->
+
+</Project>

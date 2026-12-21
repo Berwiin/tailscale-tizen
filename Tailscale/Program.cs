@@ -72,6 +72,8 @@ namespace Tailscale
         private string _stateDir;
         private Process _tailscaledProc;
 
+        private volatile string _lastOutput;   // last line tailscaled printed
+
         private LocalApi _api;
 
         // Per-app routing (Forwarder.cs). tailscaled gets --socks5-server on
@@ -97,7 +99,7 @@ namespace Tailscale
         // NeedsLogin.
         private bool _userWantsQR;
 
-        private readonly StringBuilder _diag = new();
+        private readonly StringBuilder _diag = new StringBuilder();
 
         protected override void OnCreate()
         {
@@ -177,6 +179,8 @@ namespace Tailscale
                 TextColor = TextSecondary,
                 PointSize = 28.0f,
                 HorizontalAlignment = HorizontalAlignment.Center,
+                MultiLine = true,
+                WidthSpecification = 1500,
             };
             v.Add(_loggedOutStatus);
 
@@ -538,7 +542,7 @@ namespace Tailscale
             {
                 StageBinaries();
                 StartTailscaled();
-                await Task.Delay(750);
+                await WaitForSocket();
                 _api = new LocalApi(_socket);
                 // Always Start the engine so we'll receive accurate state
                 // updates (Stopped vs NeedsLogin vs Running). We do NOT call
@@ -594,7 +598,14 @@ namespace Tailscale
             Directory.CreateDirectory(_stateDir);
             _socket = Path.Combine(dataDir, "tailscaled.sock");
             _tailscaledExe = Path.Combine(dataDir, "tailscaled");
-            File.Copy(Path.GetFullPath(Path.Combine(installDir, "..", "lib", "tailscaled")), _tailscaledExe, overwrite: true);
+            // The Tizen 8 package carries tailscaled in lib/. The classic SDK used
+            // for Tizen 6.5 only packages it reliably from shared/res.
+            string packaged = Path.GetFullPath(Path.Combine(installDir, "..", "lib", "tailscaled"));
+            if (!File.Exists(packaged)) packaged = GetResourcePath("tailscaled");
+            // Unlink first: overwriting fails with ETXTBSY while a tailscaled from
+            // an earlier launch is still running.
+            File.Delete(_tailscaledExe);
+            File.Copy(packaged, _tailscaledExe);
             chmod(_tailscaledExe, 0x1ED); // 0755
             Diag("staged tailscaled to " + _tailscaledExe);
 
@@ -611,46 +622,82 @@ namespace Tailscale
                 RedirectStandardOutput = true,
                 RedirectStandardError = true,
             };
-            psi.ArgumentList.Add("--tun=userspace-networking");
             // Per-app routing: expose a loopback SOCKS5 server the in-app
             // forwarder splices localhost listeners into (see Forwarder.cs).
-            psi.ArgumentList.Add("--socks5-server=localhost:" + SocksPort);
-            psi.ArgumentList.Add("--statedir=" + _stateDir);
-            psi.ArgumentList.Add("--socket=" + _socket);
-            psi.ArgumentList.Add("--state=" + Path.Combine(_stateDir, "tailscaled.state"));
-            psi.ArgumentList.Add("--verbose=1");
+            // A single string because ArgumentList is not available when
+            // building for Tizen 6.5; the app data dir contains no spaces.
+            psi.Arguments = string.Join(" ",
+                "--tun=userspace-networking",
+                "--socks5-server=localhost:" + SocksPort,
+                "--statedir=" + _stateDir,
+                "--socket=" + _socket,
+                "--state=" + Path.Combine(_stateDir, "tailscaled.state"),
+                "--verbose=1");
             _tailscaledProc = Process.Start(psi);
-            _tailscaledProc.OutputDataReceived += (s, e) => { if (e.Data != null) Diag("tailscaled> " + e.Data); };
-            _tailscaledProc.ErrorDataReceived += (s, e) => { if (e.Data != null) Diag("tailscaled> " + e.Data); };
+            _tailscaledProc.OutputDataReceived += (s, e) => { if (e.Data != null) { _lastOutput = e.Data; Diag("tailscaled> " + e.Data); } };
+            _tailscaledProc.ErrorDataReceived += (s, e) => { if (e.Data != null) { _lastOutput = e.Data; Diag("tailscaled> " + e.Data); } };
             _tailscaledProc.BeginOutputReadLine();
             _tailscaledProc.BeginErrorReadLine();
             Diag("tailscaled started pid=" + _tailscaledProc.Id);
+        }
+
+        // Wait for tailscaled's LocalAPI socket. Older TVs need longer than a
+        // fixed delay, and if the TV refuses to run the binary we want that on
+        // screen instead of a dead "Log in" button.
+        private async Task WaitForSocket()
+        {
+            for (int i = 0; i < 120; i++)
+            {
+                await Task.Delay(250);
+                if (_tailscaledProc.HasExited && !await SocketAccepts())
+                    throw new Exception("tailscaled exited with code " + _tailscaledProc.ExitCode
+                        + ". Last output: " + (_lastOutput ?? "(none)"));
+                if (await SocketAccepts()) return;
+            }
+            throw new Exception("tailscaled did not open its socket within 30 s. Last output: " + (_lastOutput ?? "(none)"));
+        }
+
+        private async Task<bool> SocketAccepts()
+        {
+            if (!File.Exists(_socket)) return false;
+            try
+            {
+                using (var api = new LocalApi(_socket)) await api.Status();
+                return true;
+            }
+            catch { return false; }
         }
 
         private async Task WatchBus()
         {
             Diag("opening watch-ipn-bus");
 
-            await foreach (var notify in _api.WatchIPNBus(mask: 7))
+#if TIZEN65
+            await _api.WatchIPNBus(7, OnNotify);
+#else
+            await foreach (var notify in _api.WatchIPNBus(mask: 7)) OnNotify(notify);
+#endif
+        }
+
+        private void OnNotify(JsonNode notify)
+        {
+            string browseUrl = notify["BrowseToURL"]?.GetValue<string>();
+            if (!string.IsNullOrEmpty(browseUrl) && browseUrl != _authUrl)
             {
-                string browseUrl = notify["BrowseToURL"]?.GetValue<string>();
-                if (!string.IsNullOrEmpty(browseUrl) && browseUrl != _authUrl)
-                {
-                    _authUrl = browseUrl;
-                    Diag("BrowseToURL = " + browseUrl);
-                    if (_userWantsQR) ShowQR(browseUrl);
-                }
+                _authUrl = browseUrl;
+                Diag("BrowseToURL = " + browseUrl);
+                if (_userWantsQR) ShowQR(browseUrl);
+            }
 
-                if (notify["Prefs"] is JsonNode prefsNode) ApplyPrefs(prefsNode);
+            if (notify["Prefs"] is JsonNode prefsNode) ApplyPrefs(prefsNode);
 
-                if (notify["State"] is JsonNode stateNode)
-                {
-                    int s = stateNode.GetValue<int>();
-                    string name = StateName(s);
-                    Diag("ipn State=" + name + " (" + s + ")");
-                    _state = name;
-                    HandleState(name);
-                }
+            if (notify["State"] is JsonNode stateNode)
+            {
+                int s = stateNode.GetValue<int>();
+                string name = StateName(s);
+                Diag("ipn State=" + name + " (" + s + ")");
+                _state = name;
+                HandleState(name);
             }
         }
 

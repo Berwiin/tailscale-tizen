@@ -1,0 +1,16 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- Runs the Tizen 6.5 LocalAPI client, JSON code and forwarder on desktop
+       .NET Core 3.1 (the TV's runtime) against a real tailscaled. -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>netcoreapp3.1</TargetFramework>
+    <DefineConstants>$(DefineConstants);TIZEN65</DefineConstants>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Compile Include="..\Tailscale65\*.cs" />
+    <Compile Include="..\Tailscale\Forwarder.cs" />
+  </ItemGroup>
+
+</Project>
