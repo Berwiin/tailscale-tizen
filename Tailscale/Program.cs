@@ -899,14 +899,18 @@ namespace Tailscale
                 try { a(); } catch (Exception ex) { Diag("ui post: " + ex); }
             }, null);
         }
+    }
 
+    // Kept out of Program so the service process never touches NUI, not even
+    // through Program's static colours.
+    static class Entry
+    {
         static void Main(string[] args)
         {
 #if TIZEN65
             if (EngineService.IsThisProcess()) { new EngineService().Run(args); return; }
 #endif
-            var app = new Program();
-            app.Run(args);
+            new Program().Run(args);
         }
     }
 }
