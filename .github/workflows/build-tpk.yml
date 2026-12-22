@@ -9,15 +9,16 @@ on:
         options: [arm64, arm, amd64, "386"]
         default: arm64
   push:
-    branches: [main]
+    branches: [tmp-check-tizen8]
     paths:
+      - '.github/**'
       - 'Tailscale/**'
       - 'go.mod'
       - 'go.sum'
       - 'Makefile'
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
   build:
@@ -52,37 +53,3 @@ jobs:
           cp "$f" Tailscale.tpk
           echo "Built: $f"
 
-      - name: Compute release tag
-        id: tag
-        run: |
-          arch="${{ github.event.inputs.goarch || 'arm64' }}"
-          sha=$(git rev-parse --short HEAD)
-          if [ "$arch" = "arm64" ]; then
-            # Default Tizen 8 (aarch64) build: canonical tag, marked latest.
-            echo "tag=tpk-$sha"                          >> "$GITHUB_OUTPUT"
-            echo "name=Tizen .tpk (tpk-$sha)"             >> "$GITHUB_OUTPUT"
-            echo "latest=true"                            >> "$GITHUB_OUTPUT"
-            echo "arch=arm64 (aarch64, Tizen 8 TVs)"      >> "$GITHUB_OUTPUT"
-          else
-            # Non-default arch: suffixed tag, never latest.
-            echo "tag=tpk-$arch-$sha"                     >> "$GITHUB_OUTPUT"
-            echo "name=Tizen .tpk — $arch (tpk-$arch-$sha)" >> "$GITHUB_OUTPUT"
-            echo "latest=false"                           >> "$GITHUB_OUTPUT"
-            case "$arch" in
-              amd64|386) echo "arch=$arch (x86 TV emulator only)" >> "$GITHUB_OUTPUT" ;;
-              arm)       echo "arch=arm/v7 (32-bit ARM TVs)"      >> "$GITHUB_OUTPUT" ;;
-              *)         echo "arch=$arch"                        >> "$GITHUB_OUTPUT" ;;
-            esac
-          fi
-
-      - uses: softprops/action-gh-release@v2
-        with:
-          tag_name: ${{ steps.tag.outputs.tag }}
-          name: ${{ steps.tag.outputs.name }}
-          make_latest: ${{ steps.tag.outputs.latest }}
-          files: Tailscale.tpk
-          body: |
-            Unsigned Tizen `.tpk` built from `tailscale/tailscale-tizen`.
-            tailscaled target arch: **${{ steps.tag.outputs.arch }}**.
-            Install via a DUID-bound developer certificate (e.g. Apps2Samsung), or sign
-            with the default Tizen certificate for the emulator.
