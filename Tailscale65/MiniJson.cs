@@ -85,7 +85,7 @@ namespace System.Text.Json.Nodes
         }
     }
 
-    sealed class JsonObject : JsonNode
+    sealed class JsonObject : JsonNode, IEnumerable<KeyValuePair<string, JsonNode>>
     {
         private readonly Dictionary<string, JsonNode> _items = new Dictionary<string, JsonNode>();
 
@@ -94,6 +94,9 @@ namespace System.Text.Json.Nodes
             get => _items.TryGetValue(key, out var v) ? v : null;
             set => _items[key] = value;
         }
+
+        public IEnumerator<KeyValuePair<string, JsonNode>> GetEnumerator() => _items.GetEnumerator();
+        IEnumerator IEnumerable.GetEnumerator() => _items.GetEnumerator();
 
         internal override void Write(StringBuilder sb)
         {

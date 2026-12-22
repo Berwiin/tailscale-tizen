@@ -3,8 +3,9 @@
   <!--
     Tizen 6.5 build (2022 TVs): TizenFX API level 9 on .NET Core 3.1.
 
-    The UI and app logic are shared with ../Tailscale. Only the LocalAPI
-    transport and JSON handling differ, because the Tizen 8 versions need .NET 6.
+    The UI and app logic are shared with ../Tailscale. The LocalAPI
+    transport and JSON handling differ, because the Tizen 8 versions need .NET 6,
+    and tailscaled runs in a service app (EngineService.cs).
     Builds with the .NET Core 3.1 SDK; later SDKs don't know the tizen90 TFM.
   -->
   <PropertyGroup>
@@ -30,8 +31,7 @@
   </ItemGroup>
 
   <ItemGroup>
-    <Compile Include="..\Tailscale\Program.cs" Link="Program.cs" />
-    <Compile Include="..\Tailscale\Forwarder.cs" Link="Forwarder.cs" />
+    <Compile Include="..\Tailscale\*.cs" Exclude="..\Tailscale\LocalApi.cs" LinkBase="Shared" />
   </ItemGroup>
 
   <!-- shared/res (logos, icon and tailscaled itself) is staged by `make build`

@@ -3,7 +3,6 @@ using System.Collections.Generic;
 using System.IO;
 using System.Net;
 using System.Net.Sockets;
-using System.Text;
 #if TIZEN65
 using System.Text.Json.Nodes;
 #else
@@ -43,81 +42,55 @@ namespace Tailscale
         private readonly List<ForwardEntry> _entries = new List<ForwardEntry>();
         private readonly Dictionary<int, Listener> _listeners = new Dictionary<int, Listener>();
         private bool _running;
+        private string _loaded = "";   // config text the entries came from
 
         public Forwarder(int socksPort, string configPath, Action<string> log)
         {
             _socksPort = socksPort;
             _configPath = configPath;
             _log = log ?? (_ => { });
-            Load();
-        }
-
-        public List<ForwardEntry> Entries
-        {
-            get { lock (_gate) return new List<ForwardEntry>(_entries); }
-        }
-
-        public bool IsRunning
-        {
-            get { lock (_gate) return _running; }
-        }
-
-        public string StatusOf(int localPort)
-        {
-            lock (_gate)
-            {
-                if (_listeners.TryGetValue(localPort, out var l)) return l.Status;
-                return _running ? "not started" : "waiting for tailnet";
-            }
+            ReloadIfChanged();
         }
 
         // ---- config ---------------------------------------------------------
 
-        public void Add(ForwardEntry e)
+        // The UI edits the file, possibly from another process than the one
+        // running the listeners; pick changes up by polling.
+        public void ReloadIfChanged()
         {
-            lock (_gate)
-            {
-                _entries.RemoveAll(x => x.LocalPort == e.LocalPort);
-                _entries.Add(e);
-                Save();
-            }
-            _log("forwarder: added " + e);
-            if (IsRunning) RestartListeners();
-        }
-
-        public void Remove(int localPort)
-        {
-            lock (_gate)
-            {
-                _entries.RemoveAll(x => x.LocalPort == localPort);
-                Save();
-            }
-            if (IsRunning) RestartListeners();
-        }
-
-        public void RemoveAll()
-        {
-            lock (_gate) { _entries.Clear(); Save(); }
-            StopListeners();
-            _log("forwarder: all forwards removed");
-        }
-
-        private void Load()
-        {
+            string json;
+            List<ForwardEntry> list;
             try
             {
-                if (!File.Exists(_configPath)) return;
-                var list = Decode(File.ReadAllText(_configPath));
-                if (list != null) { _entries.Clear(); _entries.AddRange(list); }
-                _log($"forwarder: loaded {_entries.Count} forward(s)");
+                json = File.Exists(_configPath) ? File.ReadAllText(_configPath) : "";
+                if (json == _loaded) return;
+                list = json.Length == 0 ? new List<ForwardEntry>() : Decode(json);
             }
-            catch (Exception ex) { _log("forwarder: load failed: " + ex.Message); }
+            catch (Exception ex) { _log("forwarder: load failed: " + ex.Message); return; } // retried on the next poll
+            lock (_gate)
+            {
+                _loaded = json;
+                _entries.Clear();
+                _entries.AddRange(list);
+            }
+            _log($"forwarder: loaded {list.Count} forward(s)");
+            RestartListeners();
         }
 
-        private void Save()
+        public static List<ForwardEntry> ReadConfig(string path)
         {
-            try { File.WriteAllText(_configPath, Encode(_entries)); }
-            catch (Exception ex) { _log("forwarder: save failed: " + ex.Message); }
+            try { return File.Exists(path) ? Decode(File.ReadAllText(path)) : new List<ForwardEntry>(); }
+            catch { return new List<ForwardEntry>(); }
+        }
+
+        public static void WriteConfig(string path, List<ForwardEntry> entries) => File.WriteAllText(path, Encode(entries));
+
+        // Whether something accepts connections on the local port.
+        public static async Task<bool> IsListening(int localPort)
+        {
+            using (var c = new TcpClient())
+                try { await c.ConnectAsync(IPAddress.Loopback, localPort); return true; }
+                catch { return false; }
         }
 
 #if TIZEN65
@@ -243,67 +216,23 @@ namespace Tailscale
             private async Task HandleAsync(TcpClient client, CancellationToken ct)
             {
                 using (client)
-                using (var upstream = new TcpClient())
                 {
                     try
                     {
-                        await upstream.ConnectAsync(IPAddress.Loopback, _socksPort);
-                        var s = upstream.GetStream();
-
-                        // SOCKS5 greeting: version 5, 1 method, no-auth.
-                        await s.WriteAsync(new byte[] { 5, 1, 0 }, 0, 3, ct);
-                        var greet = new byte[2];
-                        await ReadFullyAsync(s, greet, 2, ct);
-                        if (greet[1] != 0) throw new IOException("socks auth rejected");
-
-                        // CONNECT with domain address type (0x03) so MagicDNS
-                        // resolution happens inside tailscaled.
-                        var host = Encoding.ASCII.GetBytes(_e.TargetHost ?? "");
-                        if (host.Length == 0 || host.Length > 255) throw new IOException("bad target host");
-                        var req = new byte[7 + host.Length];
-                        req[0] = 5; req[1] = 1; req[2] = 0; req[3] = 3; req[4] = (byte)host.Length;
-                        Array.Copy(host, 0, req, 5, host.Length);
-                        req[req.Length - 2] = (byte)(_e.TargetPort >> 8);
-                        req[req.Length - 1] = (byte)(_e.TargetPort & 0xff);
-                        await s.WriteAsync(req, 0, req.Length, ct);
-
-                        // Reply: VER REP RSV ATYP BND.ADDR BND.PORT.
-                        var head = new byte[4];
-                        await ReadFullyAsync(s, head, 4, ct);
-                        if (head[1] != 0) throw new IOException("socks connect failed, code " + head[1]);
-                        int addrLen = head[3] == 1 ? 4 : head[3] == 4 ? 16 : head[3] == 3 ? await ReadByteAsync(s, ct) : 0;
-                        var rest = new byte[addrLen + 2]; // bound addr + port, discarded
-                        await ReadFullyAsync(s, rest, rest.Length, ct);
-
-                        var local = client.GetStream();
-                        var up = local.CopyToAsync(s, ct);
-                        var down = s.CopyToAsync(local, ct);
-                        await Task.WhenAny(up, down);
+                        using (var upstream = await Socks5.ConnectAsync(_socksPort, _e.TargetHost, _e.TargetPort, ct))
+                        {
+                            var s = upstream.GetStream();
+                            var local = client.GetStream();
+                            var up = local.CopyToAsync(s, ct);
+                            var down = s.CopyToAsync(local, ct);
+                            await Task.WhenAny(up, down);
+                        }
                     }
                     catch (Exception ex) when (!(ex is OperationCanceledException))
                     {
                         _log($"forwarder: {_e.LocalPort} conn: {ex.Message}");
                     }
                 }
-            }
-
-            // net6.0-tizen8.0 is .NET 6; Stream.ReadExactlyAsync is .NET 7+.
-            private static async Task ReadFullyAsync(NetworkStream s, byte[] buf, int count, CancellationToken ct)
-            {
-                int off = 0;
-                while (off < count)
-                {
-                    int n = await s.ReadAsync(buf, off, count - off, ct);
-                    if (n == 0) throw new IOException("unexpected EOF from socks");
-                    off += n;
-                }
-            }
-
-            private static async Task<int> ReadByteAsync(NetworkStream s, CancellationToken ct)
-            {
-                var b = new byte[1];
-                await ReadFullyAsync(s, b, 1, ct);
-                return b[0];
             }
 
             public void Dispose()

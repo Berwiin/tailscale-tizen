@@ -1,7 +1,5 @@
 using System;
-using System.Diagnostics;
 using System.Linq;
-using System.Net;
 using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.Json.Nodes;
@@ -67,25 +65,17 @@ namespace Tailscale
 
         private SynchronizationContext _uiCtx;
 
-        private string _tailscaledExe;
-        private string _socket;
-        private string _stateDir;
-        private Process _tailscaledProc;
-
-        private volatile string _lastOutput;   // last line tailscaled printed
+        private string _dataDir;
 
         private LocalApi _api;
 
-        // Per-app routing (Forwarder.cs). tailscaled gets --socks5-server on
-        // this loopback port; the forwarder runs localhost listeners that
-        // splice into it, started when IPN state is Running.
-        private const int SocksPort = 1055;
-        private Forwarder _forwarder;
+        // Per-app routing: the UI edits this file, the engine's forwarder acts on it.
         private string _forwardsConfigPath;
 
         private View _forwardsView;
         private View _forwardsListCard;
         private Button _forwardsAddBtn;
+        private TextLabel _forwardsMsg;
         private Button _forwardsClearBtn;
         private Button _forwardsBackBtn;
 
@@ -99,51 +89,25 @@ namespace Tailscale
         // NeedsLogin.
         private bool _userWantsQR;
 
-        private readonly StringBuilder _diag = new StringBuilder();
+        private DiagLog _diag;
 
         protected override void OnCreate()
         {
             base.OnCreate();
+            _dataDir = Tizen.Applications.Application.Current.DirectoryInfo.Data;
+            _forwardsConfigPath = Engine.ForwardsPath(_dataDir);
+            _diag = new DiagLog(_dataDir, "ui");
             _uiCtx = SynchronizationContext.Current;
             Diag("OnCreate uiCtx=" + (_uiCtx?.GetType().Name ?? "null"));
             try { BuildUI(); Diag("UI built"); }
             catch (Exception ex) { Diag("UI build error: " + ex); }
             ProbeVpnService();
             Task.Run(BackendMain);
-            Task.Run(StartDiagServer);
         }
 
         // ---- Diagnostics ------------------------------------------------------
 
-        private void Diag(string s)
-        {
-            string line = DateTime.UtcNow.ToString("HH:mm:ss") + " " + s;
-            lock (_diag) _diag.AppendLine(line);
-            try { Tizen.Log.Info("Tailscale", s); } catch { }
-        }
-
-        private void StartDiagServer()
-        {
-            try
-            {
-                var l = new HttpListener();
-                l.Prefixes.Add("http://+:8081/");
-                l.Start();
-                Diag("diag listener on :8081");
-                while (true)
-                {
-                    var ctx = l.GetContext();
-                    string body;
-                    lock (_diag) body = _diag.ToString();
-                    var bytes = Encoding.UTF8.GetBytes(body);
-                    ctx.Response.ContentType = "text/plain";
-                    ctx.Response.ContentLength64 = bytes.Length;
-                    ctx.Response.OutputStream.Write(bytes, 0, bytes.Length);
-                    ctx.Response.Close();
-                }
-            }
-            catch (Exception ex) { Diag("diag listener: " + ex.Message); }
-        }
+        private void Diag(string s) => _diag?.Write(s);
 
         // ---- UI construction --------------------------------------------------
 
@@ -242,7 +206,7 @@ namespace Tailscale
             RunOnUi(() =>
             {
                 _aboutVersionLabel.Text =
-                    "App version: 0.1.0\n" +
+                    "App version: 0.1.1\n" +
                     "Tailscale: " + _tailscaledVersion + "\n" +
                     _vpnProbe;
                 ShowOnly(_aboutView);
@@ -382,7 +346,17 @@ namespace Tailscale
             _forwardsListCard = MakeCard();
             v.Add(_forwardsListCard);
 
-            _forwardsAddBtn = MakeButton("Add Jellyfin forward (127.0.0.1:8096 -> jellyfin:8096)", OnAddJellyfinForward);
+            _forwardsMsg = new TextLabel("")
+            {
+                TextColor = GreenDot,
+                PointSize = 24.0f,
+                HorizontalAlignment = HorizontalAlignment.Center,
+                MultiLine = true,
+                WidthSpecification = 1500,
+            };
+            v.Add(_forwardsMsg);
+
+            _forwardsAddBtn = MakeButton("Find Jellyfin on my tailnet", OnFindJellyfin);
             v.Add(_forwardsAddBtn);
 
             _forwardsClearBtn = MakeButton("Remove all forwards", OnClearForwards);
@@ -409,44 +383,81 @@ namespace Tailscale
             });
         }
 
-        private void RefreshForwardsList()
+        private async void RefreshForwardsList()
         {
+            var entries = Forwarder.ReadConfig(_forwardsConfigPath);
+            var up = new bool[entries.Count];
+            for (int i = 0; i < up.Length; i++) up[i] = await Forwarder.IsListening(entries[i].LocalPort);
             RunOnUi(() =>
             {
                 if (_forwardsListCard == null) return;
                 while (_forwardsListCard.ChildCount > 0)
                     _forwardsListCard.Remove(_forwardsListCard.GetChildAt(0));
 
-                var entries = _forwarder?.Entries ?? new System.Collections.Generic.List<ForwardEntry>();
                 if (entries.Count == 0)
                 {
                     _forwardsListCard.Add(NewRowLabel("No forwards configured.", 24.0f, TextSecondary));
                     return;
                 }
-                foreach (var e in entries)
+                for (int i = 0; i < up.Length; i++)
                 {
-                    string status = _forwarder.StatusOf(e.LocalPort);
+                    var e = entries[i];
                     _forwardsListCard.Add(NewRowLabel(
                         $"127.0.0.1:{e.LocalPort}  ->  {e.TargetHost}:{e.TargetPort}", 26.0f, TextPrimary));
-                    _forwardsListCard.Add(NewRowLabel("   " + status, 20.0f,
-                        status == "listening" ? GreenDot : TextSecondary));
+                    _forwardsListCard.Add(NewRowLabel(up[i] ? "   listening" : "   not listening", 20.0f,
+                        up[i] ? GreenDot : TextSecondary));
                 }
             });
         }
 
-        private void OnAddJellyfinForward(object sender, ClickedEventArgs e)
+        private async void OnFindJellyfin(object sender, ClickedEventArgs e)
         {
             try
             {
-                _forwarder?.Add(new ForwardEntry { LocalPort = 8096, TargetHost = "jellyfin", TargetPort = 8096 });
+                ShowForwardsMsg("Looking for Jellyfin on your tailnet…");
+                var found = await JellyfinFinder.Find(await _api.Status(), Engine.SocksPort);
+                Diag("jellyfin search: " + found.Count + " found");
+                if (found.Count == 0)
+                {
+                    ShowForwardsMsg("No Jellyfin server answered on port 8096 or 30013. Is it online in Tailscale?");
+                    return;
+                }
+                var entries = Forwarder.ReadConfig(_forwardsConfigPath);
+                var urls = new StringBuilder();
+                foreach (var f in found)
+                {
+                    var known = entries.Find(x => x.TargetHost == f.TargetHost && x.TargetPort == f.TargetPort);
+                    if (known == null)
+                    {
+                        f.LocalPort = 8096;
+                        while (entries.Exists(x => x.LocalPort == f.LocalPort)) f.LocalPort++;
+                        entries.Add(f);
+                        known = f;
+                    }
+                    urls.Append(urls.Length > 0 ? "  or  " : "").Append("http://127.0.0.1:").Append(known.LocalPort);
+                }
+                Forwarder.WriteConfig(_forwardsConfigPath, entries);
+                await Task.Delay(3000); // the engine polls the file every 2 s
+                ShowForwardsMsg("Found. In the Jellyfin app, connect to  " + urls);
             }
-            catch (Exception ex) { Diag("OnAddJellyfinForward: " + ex.Message); }
+            catch (Exception ex)
+            {
+                Diag("OnFindJellyfin: " + ex);
+                ShowForwardsMsg("Search failed: " + ex.Message);
+            }
             RefreshForwardsList();
         }
 
-        private void OnClearForwards(object sender, ClickedEventArgs e)
+        private void ShowForwardsMsg(string text) => RunOnUi(() => _forwardsMsg.Text = text);
+
+        private async void OnClearForwards(object sender, ClickedEventArgs e)
         {
-            try { _forwarder?.RemoveAll(); }
+            try
+            {
+                Forwarder.WriteConfig(_forwardsConfigPath, new System.Collections.Generic.List<ForwardEntry>());
+                ShowForwardsMsg("");
+                await Task.Delay(2500);
+            }
             catch (Exception ex) { Diag("OnClearForwards: " + ex.Message); }
             RefreshForwardsList();
         }
@@ -540,22 +551,63 @@ namespace Tailscale
         {
             try
             {
-                StageBinaries();
-                StartTailscaled();
-                await WaitForSocket();
-                _api = new LocalApi(_socket);
-                // Always Start the engine so we'll receive accurate state
-                // updates (Stopped vs NeedsLogin vs Running). We do NOT call
-                // StartLoginInteractive here -- the user has to ask for it via
-                // the "Log in" button.
-                try { await _api.Start(); } catch (Exception ex) { Diag("Start: " + ex.Message); }
-                await WatchBus();
+                Engine engine = null;
+#if TIZEN65
+                // tailscaled runs in the package's service app, so it survives
+                // this UI being closed or suspended (see EngineService.cs).
+                try { EngineService.Launch(); Diag("service launch requested"); }
+                catch (Exception ex) { Diag("service launch: " + ex.Message); }
+                if (!await WaitForEngine(null, 30))
+                {
+                    Diag("service did not bring tailscaled up; running it in the UI app");
+                    engine = HostEngine();
+                }
+#else
+                engine = HostEngine();
+#endif
+                if (engine != null) await WaitForEngine(engine, int.MaxValue);
+
+                _api = new LocalApi(Engine.SocketPath(_dataDir));
+                while (true)
+                {
+                    // The bus closes when tailscaled restarts; just reconnect.
+                    try { await WatchBus(); } catch (Exception ex) { Diag("WatchBus: " + ex.Message); }
+                    await Task.Delay(1000);
+                }
             }
             catch (Exception ex)
             {
                 Diag("BackendMain error: " + ex);
                 RunOnUi(() => _loggedOutStatus.Text = "Error: " + ex.Message);
             }
+        }
+
+        private Engine HostEngine()
+        {
+            var dirs = Tizen.Applications.Application.Current.DirectoryInfo;
+            var engine = new Engine(_dataDir, new[]
+            {
+                Path.GetFullPath(Path.Combine(dirs.Resource, "..", "lib", "tailscaled")),
+                Path.Combine(dirs.SharedResource, "tailscaled"),
+            }, Diag);
+            Task.Run(engine.Run);
+            _diag.Serve();
+            return engine;
+        }
+
+        // Waits for the LocalAPI socket, showing why if tailscaled can't start.
+        private async Task<bool> WaitForEngine(Engine engine, int seconds)
+        {
+            RunOnUi(() => _loggedOutStatus.Text = "Starting Tailscale…");
+            var start = DateTime.UtcNow;
+            while (!await Engine.SocketAccepts(_dataDir))
+            {
+                if ((DateTime.UtcNow - start).TotalSeconds > seconds) return false;
+                string error = engine?.LastError;
+                if (error != null) RunOnUi(() => _loggedOutStatus.Text = "Error: " + error);
+                await Task.Delay(500);
+            }
+            return true;
         }
 
         // ---- vpnservice probe (Partner-privilege validation) -----------------
@@ -585,87 +637,6 @@ namespace Tailscale
                 _vpnProbe = "vpnsvc probe failed to load: " + ex.Message;
             }
             Diag("VPNSVC " + _vpnProbe);
-        }
-
-        [DllImport("libc", SetLastError = true)]
-        private static extern int chmod(string path, uint mode);
-
-        private void StageBinaries()
-        {
-            string installDir = Tizen.Applications.Application.Current.DirectoryInfo.Resource;
-            string dataDir = Tizen.Applications.Application.Current.DirectoryInfo.Data;
-            _stateDir = Path.Combine(dataDir, "state");
-            Directory.CreateDirectory(_stateDir);
-            _socket = Path.Combine(dataDir, "tailscaled.sock");
-            _tailscaledExe = Path.Combine(dataDir, "tailscaled");
-            // The Tizen 8 package carries tailscaled in lib/. The classic SDK used
-            // for Tizen 6.5 only packages it reliably from shared/res.
-            string packaged = Path.GetFullPath(Path.Combine(installDir, "..", "lib", "tailscaled"));
-            if (!File.Exists(packaged)) packaged = GetResourcePath("tailscaled");
-            // Unlink first: overwriting fails with ETXTBSY while a tailscaled from
-            // an earlier launch is still running.
-            File.Delete(_tailscaledExe);
-            File.Copy(packaged, _tailscaledExe);
-            chmod(_tailscaledExe, 0x1ED); // 0755
-            Diag("staged tailscaled to " + _tailscaledExe);
-
-            _forwardsConfigPath = Path.Combine(dataDir, "forwards.json");
-            _forwarder = new Forwarder(SocksPort, _forwardsConfigPath, Diag);
-        }
-
-        private void StartTailscaled()
-        {
-            var psi = new ProcessStartInfo
-            {
-                FileName = _tailscaledExe,
-                UseShellExecute = false,
-                RedirectStandardOutput = true,
-                RedirectStandardError = true,
-            };
-            // Per-app routing: expose a loopback SOCKS5 server the in-app
-            // forwarder splices localhost listeners into (see Forwarder.cs).
-            // A single string because ArgumentList is not available when
-            // building for Tizen 6.5; the app data dir contains no spaces.
-            psi.Arguments = string.Join(" ",
-                "--tun=userspace-networking",
-                "--socks5-server=localhost:" + SocksPort,
-                "--statedir=" + _stateDir,
-                "--socket=" + _socket,
-                "--state=" + Path.Combine(_stateDir, "tailscaled.state"),
-                "--verbose=1");
-            _tailscaledProc = Process.Start(psi);
-            _tailscaledProc.OutputDataReceived += (s, e) => { if (e.Data != null) { _lastOutput = e.Data; Diag("tailscaled> " + e.Data); } };
-            _tailscaledProc.ErrorDataReceived += (s, e) => { if (e.Data != null) { _lastOutput = e.Data; Diag("tailscaled> " + e.Data); } };
-            _tailscaledProc.BeginOutputReadLine();
-            _tailscaledProc.BeginErrorReadLine();
-            Diag("tailscaled started pid=" + _tailscaledProc.Id);
-        }
-
-        // Wait for tailscaled's LocalAPI socket. Older TVs need longer than a
-        // fixed delay, and if the TV refuses to run the binary we want that on
-        // screen instead of a dead "Log in" button.
-        private async Task WaitForSocket()
-        {
-            for (int i = 0; i < 120; i++)
-            {
-                await Task.Delay(250);
-                if (_tailscaledProc.HasExited && !await SocketAccepts())
-                    throw new Exception("tailscaled exited with code " + _tailscaledProc.ExitCode
-                        + ". Last output: " + (_lastOutput ?? "(none)"));
-                if (await SocketAccepts()) return;
-            }
-            throw new Exception("tailscaled did not open its socket within 30 s. Last output: " + (_lastOutput ?? "(none)"));
-        }
-
-        private async Task<bool> SocketAccepts()
-        {
-            if (!File.Exists(_socket)) return false;
-            try
-            {
-                using (var api = new LocalApi(_socket)) await api.Status();
-                return true;
-            }
-            catch { return false; }
         }
 
         private async Task WatchBus()
@@ -729,7 +700,6 @@ namespace Tailscale
                 case "NoState":
                 case "NeedsLogin":
                     _userWantsQR = false; // sign-out / fresh start clears the QR intent
-                    _forwarder?.Stop();
                     _authUrl = null;
                     RunOnUi(() =>
                     {
@@ -743,7 +713,6 @@ namespace Tailscale
                 case "Stopped":
                 case "Running":
                     _userWantsQR = false;
-                    if (name == "Running") _forwarder?.Start(); else _forwarder?.Stop();
                     RunOnUi(() => { if (_forwardsView == null || !_forwardsView.Visibility) ShowOnly(_homeView); });
                     UpdateStatusDot(name);
                     if (name == "Running" || name == "Stopped") await RefreshIdentity();
@@ -889,7 +858,7 @@ namespace Tailscale
             try
             {
                 byte[] qrPng = MakeQR(url);
-                string qrPath = Path.Combine(_stateDir, "auth-qr.png");
+                string qrPath = Path.Combine(_dataDir, "auth-qr.png");
                 File.WriteAllBytes(qrPath, qrPng);
                 Diag($"qr generated {qrPng.Length}B at {qrPath}");
                 RunOnUi(() =>
@@ -933,6 +902,9 @@ namespace Tailscale
 
         static void Main(string[] args)
         {
+#if TIZEN65
+            if (EngineService.IsThisProcess()) { new EngineService().Run(args); return; }
+#endif
             var app = new Program();
             app.Run(args);
         }

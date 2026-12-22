@@ -63,12 +63,9 @@ jobs:
       # Same .NET Core version as the TV, talking to the packaged ARM tailscaled.
       - name: Smoke test
         run: |
-          sudo apt-get update -qq && sudo apt-get install -y -qq qemu-user
-          chmod +x /tmp/tailscaled && mkdir -p /tmp/ts
-          qemu-arm /tmp/tailscaled --tun=userspace-networking --socks5-server=localhost:1055 \
-            --statedir=/tmp/ts --state=/tmp/ts/tailscaled.state --socket=/tmp/ts/s.sock > /tmp/ts/log 2>&1 &
-          for i in $(seq 60); do test -S /tmp/ts/s.sock && break; sleep 1; done
-          dotnet run -p Tailscale65.Smoke/Smoke.csproj -- /tmp/ts/s.sock || { tail -50 /tmp/ts/log; exit 1; }
+          sudo apt-get update -qq && sudo apt-get install -y -qq qemu-user-static binfmt-support
+          chmod +x /tmp/tailscaled && /tmp/tailscaled --version
+          timeout 300 dotnet run -p Tailscale65.Smoke/Smoke.csproj -- /tmp/tailscaled
 
       - uses: actions/upload-artifact@v4
         with:

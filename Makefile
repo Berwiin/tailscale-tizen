@@ -23,12 +23,11 @@ TS_DIST_P12    ?= $(HOME)/tizen-studio-data/keystore/tv-samsung/distributor.p12
 # rely on a persistent keyring, since headless boxes don't have one.
 
 APP_ID    := com.tailscale.tailscale
-APP_VER   := 0.1.0
 
 # Which app project to build: Tailscale (Tizen 8+, default) or Tailscale65
 # (Tizen 6.5, 2022 TVs; needs the .NET Core 3.1 SDK and GOARCH=arm).
 PROJECT   ?= Tailscale
-TPK_BUILT  = $(firstword $(shell find $(PROJECT)/bin -name '$(APP_ID)-$(APP_VER).tpk' 2>/dev/null))
+TPK_BUILT  = $(firstword $(shell find $(PROJECT)/bin -name '$(APP_ID)-*.tpk' 2>/dev/null))
 TPK_OUT   := Tailscale.signed.tpk
 
 # Target CPU for the tailscaled binary. Default arm64 (aarch64) = Tizen 8 TVs.

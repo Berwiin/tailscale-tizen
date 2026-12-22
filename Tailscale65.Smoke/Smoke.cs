@@ -1,9 +1,12 @@
-// Usage: smoke <tailscaled LocalAPI socket>
+// Usage: smoke <tailscaled binary>
 using System;
 using System.Collections.Concurrent;
 using System.IO;
 using System.Net;
-using System.Net.Sockets;
+using System.Diagnostics;
+using System.Linq;
+using System.Net.Http;
+using System.Threading;
 using System.Text.Json.Nodes;
 using System.Threading.Tasks;
 using QRCoder;
@@ -22,9 +25,22 @@ static class Smoke
     static async Task<int> Main(string[] args)
     {
         Json();
-        Forwards();
         Qr();
-        await Api(args[0]);
+
+        string dir = Path.Combine(Path.GetTempPath(), "ts-smoke-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(dir);
+        var engine = new Engine(dir, new[] { "/nonexistent", args[0] }, Console.WriteLine);
+        _ = Task.Run(engine.Run);
+        Check(await Until(() => Engine.SocketAccepts(dir), 60), "engine brings tailscaled up");
+
+        await Api(Engine.SocketPath(dir));
+        await Forwards(dir);
+
+        foreach (var p in Tailscaled(dir)) p.Kill();
+        await Task.Delay(500);
+        Check(await Until(() => Engine.SocketAccepts(dir), 60), "engine restarts a killed tailscaled");
+        foreach (var p in Tailscaled(dir)) p.Kill();
+        Environment.Exit(_failed == 0 ? 0 : 1);
         return _failed == 0 ? 0 : 1;
     }
 
@@ -43,15 +59,58 @@ static class Smoke
         Check(rejected == bad.Length, "malformed JSON rejected");
     }
 
-    static void Forwards()
+    static async Task<bool> Until(Func<Task<bool>> ok, int seconds)
     {
-        string config = Path.GetTempFileName();
-        File.Delete(config);
-        new Forwarder(1055, config, null).Add(new ForwardEntry { LocalPort = 8096, TargetHost = "jellyfin", TargetPort = 80 });
-        var e = new Forwarder(1055, config, null).Entries;
-        Check(e.Count == 1 && e[0].LocalPort == 8096 && e[0].TargetHost == "jellyfin" && e[0].TargetPort == 80,
-            "forwards survive a restart");
-        File.Delete(config);
+        for (int i = 0; i < seconds * 2; i++)
+        {
+            if (await ok()) return true;
+            await Task.Delay(500);
+        }
+        return false;
+    }
+
+    static Process[] Tailscaled(string dir) => Process.GetProcesses().Where(p =>
+    {
+        try { return File.ReadAllText("/proc/" + p.Id + "/cmdline").Contains("--statedir=" + dir); }
+        catch { return false; }
+    }).ToArray();
+
+    // Finds a stand-in Jellyfin through tailscaled's SOCKS5 server, then reaches
+    // it the way a TV app would, over a forward added while the listeners run.
+    static async Task Forwards(string dir)
+    {
+        var web = new HttpListener();
+        web.Prefixes.Add("http://127.0.0.1:30013/");
+        web.Start();
+        _ = Task.Run(() =>
+        {
+            while (true)
+            {
+                var c = web.GetContext();
+                byte[] b = System.Text.Encoding.UTF8.GetBytes(c.Request.Url.AbsolutePath == "/System/Info/Public"
+                    ? "{\"ServerName\":\"nas\",\"ProductName\":\"Jellyfin Server\"}" : new string('x', 300000));
+                c.Response.OutputStream.Write(b, 0, b.Length);
+                c.Response.Close();
+            }
+        });
+
+        var status = JsonNode.Parse("{\"Peer\":{\"k1\":{\"Online\":true,\"TailscaleIPs\":[\"127.0.0.1\",\"::1\"]},\"k2\":{\"Online\":false,\"TailscaleIPs\":[\"127.0.0.1\"]}}}");
+        var found = await JellyfinFinder.Find(status, Engine.SocksPort);
+        Check(found.Count == 1 && found[0].TargetHost == "127.0.0.1" && found[0].TargetPort == 30013, "Jellyfin found: " + string.Join(",", found));
+
+        string config = Path.Combine(dir, "test-forwards.json");
+        var f = new Forwarder(Engine.SocksPort, config, null);
+        f.Start();
+        Forwarder.WriteConfig(config, new System.Collections.Generic.List<ForwardEntry>
+            { new ForwardEntry { LocalPort = 18096, TargetHost = "127.0.0.1", TargetPort = 30013 } });
+        f.ReloadIfChanged();
+        Check(await Forwarder.IsListening(18096), "forward added at runtime listens");
+        using (var http = new HttpClient())
+            Check((await http.GetStringAsync("http://127.0.0.1:18096/big")).Length == 300000, "HTTP through the forward");
+        Forwarder.WriteConfig(config, new System.Collections.Generic.List<ForwardEntry>());
+        f.ReloadIfChanged();
+        Check(!await Forwarder.IsListening(18096), "removed forward stops listening");
+        Check(Forwarder.ReadConfig(config).Count == 0, "config is empty again");
     }
 
     static void Qr()
@@ -90,11 +149,5 @@ static class Smoke
         Check(!states.IsEmpty, "bus delivers state: " + string.Join(",", states));
         Check(prefs?["Hostname"]?.GetValue<string>() == "tizen-tv", "bus delivers edited hostname");
         Check(prefs?["AdvertiseRoutes"] is JsonArray r && r.Count == 2, "bus delivers advertised routes");
-
-        using (var c = new TcpClient())
-        {
-            await c.ConnectAsync(IPAddress.Loopback, 1055);
-            Check(c.Connected, "SOCKS5 port is open");
-        }
     }
 }

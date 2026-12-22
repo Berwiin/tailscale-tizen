@@ -18,8 +18,8 @@
   </ItemGroup>
 
   <ItemGroup>
-    <Compile Include="..\Tailscale65\*.cs" />
-    <Compile Include="..\Tailscale\Forwarder.cs" />
+    <Compile Include="..\Tailscale65\LocalApi.cs;..\Tailscale65\MiniJson.cs" />
+    <Compile Include="..\Tailscale\Engine.cs;..\Tailscale\Forwarder.cs;..\Tailscale\JellyfinFinder.cs;..\Tailscale\Socks5.cs" />
   </ItemGroup>
 
 </Project>
