@@ -1,194 +1,99 @@
-# Tailscale for Samsung Tizen TV (Experiment)
+<div align="center">
 
-[![status: experimental](https://img.shields.io/badge/status-experimental-blue)](https://tailscale.com/kb/1167/release-stages/#experimental)
+# Tailscale for older Samsung TVs
 
-A Tailscale exit-node app for Samsung Smart TVs running Tizen.
+**Your home server on the TV, from anywhere.**
+Tailscale for 2022 Samsung TVs with Tizen 6.5, running in the background while you watch.
 
-The TV joins your tailnet and (optionally) advertises itself as an
-exit node, so other devices on the tailnet can route traffic through
-it. The TV's own apps continue to use the local network -- this app
-does **not** provide VPN coverage for the TV itself.
+<img src="docs/img/demo.gif" width="720" alt="Tailscale finds Jellyfin on the tailnet and shows the address for the Jellyfin app">
 
-## Tracking Issue
+### [Download](https://github.com/Berwiin/tailscale-tizen/releases/latest) &nbsp;|&nbsp; [Česky](docs/NAVOD.md) &nbsp;|&nbsp; [Build it yourself](docs/BUILD.md) &nbsp;|&nbsp; [Support](https://ko-fi.com/martinfilip)
 
-See https://github.com/tailscale/tailscale/issues/10955
+</div>
+
+> [!NOTE]
+> **It runs on a real TV.** Version 0.1.0 was installed on a Samsung QE43QN90B (Tizen 6.5) on 22 December 2026: it starts, logs in and joins the tailnet.
+> **Version 0.1.1** adds the background service and the Jellyfin search. It passes the automatic tests, nobody has confirmed it on a TV yet.
+
+> [!WARNING]
+> Experimental software, use it at your own risk and without any warranty.
+> Not affiliated with Tailscale, Samsung or Jellyfin.
+
+The pictures here are drawn after the real screens of the app.
+
+## What it does
+
+| | |
+|---|---|
+| **Runs on Tizen 6.5** | The original app needs Tizen 8. This version is made for 2022 TVs with a 32-bit system |
+| **Stays in the background** | Tailscale runs as a service of its own, made to keep going when you open another app |
+| **Finds Jellyfin for you** | One button searches your tailnet, no typing of addresses with the remote |
+| **Login with a QR code** | Point your phone at the TV and confirm |
+| **Exit node** | Other devices on your tailnet can use the internet connection of the TV |
+| **Starts again by itself** | If Tailscale crashes, the service starts it again |
 
 ## How it works
 
-```
-┌────────────────── Tizen TV ──────────────────┐
-│                                              │
-│  .NET (NUI) UI ──── localapi/v0 ────┐        │
-│  com.tailscale.tailscale            │        │
-│                                  Unix sock   │
-│                                     │        │
-│  tailscaled (Go, --tun=userspace)───┘        │
-│      │                                       │
-│      └── magicsock / DERP / WireGuard        │
-│                                              │
-└──────────────────────────────────────────────┘
-```
+![The Jellyfin app connects to an address inside the TV, the Tailscale service carries it to your server](docs/img/how.png)
 
-The .NET app launches a cross-compiled `tailscaled` binary as a
-subprocess, then drives the IPN state machine over the Unix-socket
-LocalAPI. tailscaled runs in `--tun=userspace-networking` mode and
-uses gVisor netstack to terminate/redial peer traffic. No TUN device
-is required.
+Apps on the TV cannot open `100.x` addresses of Tailscale directly. This app opens a local address for them, for example `http://127.0.0.1:8096`, and forwards it to your server through the encrypted network.
 
-## Build prerequisites
+## How to get it
 
-- **Tizen Studio 5.x or newer** with the TV CLI tools.
-  See [Installing TV SDK](https://developer.samsung.com/smarttv/develop/getting-started/setting-up-sdk/installing-tv-sdk.html).
-  We use `tools/tizen-core/tz` (the newer Go-based CLI) and `tools/sdb`.
-- **.NET 8 SDK** with the **Tizen workload**.
-  Install the SDK from your distro or
-  [microsoft.com](https://dotnet.microsoft.com/), then the workload:
-  ```sh
-  curl -sSL https://raw.githubusercontent.com/Samsung/Tizen.NET/main/workload/scripts/workload-install.sh | bash
-  ```
-  (See the [Tizen.NET wiki](https://github.com/Samsung/Tizen.NET/wiki/Installing-Tizen-.NET-Workload) for details and platform-specific notes.)
-- **Go** (any recent version). The build cross-compiles `tailscaled`
-  from the public source at the version pinned in `go.mod`; you do
-  not need a separate tailscale.com checkout.
-- **(Linux only) gnome-keyring + dbus-run-session**, used by
-  `make pack` because Tizen's `tz` CLI stashes PKCS#12 passwords via
-  libsecret. On macOS the system Keychain handles this; nothing extra
-  to install.
-  ```sh
-  sudo apt-get install gnome-keyring libsecret-tools
-  ```
+1. Switch on **Developer Mode** on the TV.
+2. Download `Tailscale-tizen65-arm.tpk` from the **[latest release](https://github.com/Berwiin/tailscale-tizen/releases/latest)**.
+3. Install it with [Apps2Samsung](https://github.com/Apps2Samsung/Apps2Samsung), which also signs it for your TV.
+4. Open **Tailscale** on the TV, choose **Log in** and scan the QR code.
 
-## The Samsung certificate dance
+| TV | |
+|---|---|
+| Samsung QE43QN90B, Tizen 6.5 | version 0.1.0 confirmed |
+| Other 2022 models with Tizen 6.5 | should work, not tested |
+| Tizen 8 and newer | use the [version by PatrickSt1991](https://github.com/PatrickSt1991/tailscale-tizen) |
+| Tizen 6.0 and older | **no** |
 
-Samsung TVs reject unsigned, generically-signed, or `tizen-public-distributor`-signed
-apps. You need a **Samsung-issued distributor certificate bound to the TV's
-DUID** before any installable tpk will load. This is a one-time setup per
-TV.
+## Jellyfin in three steps
 
-1. Enable Developer Mode on the TV.
-   See [Samsung's instructions](https://developer.samsung.com/smarttv/develop/getting-started/using-sdk/tv-device.html#Connecting-the-TV-and-SDK).
-2. Connect to the TV with sdb so you can read its DUID:
-   ```sh
-   ~/tizen-studio/tools/sdb connect <TV_IP>
-   ~/tizen-studio/tools/sdb shell 0 getduid
-   ```
-   Save that DUID -- it goes into the cert.
-3. Open Tizen Studio's **Certificate Manager** (or the VS Code Tizen
-   Extension, "Create Certificate" pane). Pick **Samsung** (not
-   Tizen), profile name e.g. `tailscale-tv`, privilege level
-   **Public**, and paste the DUID when prompted. You'll be asked to
-   sign in with a Samsung account.
-4. The output lands at `~/SamsungCertificate/<profile_name>/`:
-   ```
-   author.p12
-   distributor.p12
-   author.crt   distributor.crt
-   author.csr   distributor.csr
-   author.pri   distributor.pri
-   device-profile.xml
-   ```
-5. Copy the two `.p12` files somewhere stable and remember the
-   password(s) you set during creation. The Makefile defaults assume:
-   ```
-   ~/tizen-studio-data/keystore/tv-samsung/author.p12
-   ~/tizen-studio-data/keystore/tv-samsung/distributor.p12
-   ```
+1. In Tailscale open **App routing (forwards)**.
+2. Choose **Find Jellyfin on my tailnet**. It looks on port 8096 and on 30013, which TrueNAS uses.
+3. Type the address it shows into the Jellyfin app on the TV, usually `http://127.0.0.1:8096`.
 
-## Building and installing
+## Good to know
 
-Configure the build with environment variables (or a gitignored
-`.env.local` file at the repo root):
+| | |
+|---|---|
+| **After unplugging the TV** | Open Tailscale once. Automatic start needs a partner certificate from Samsung |
+| **"Signed with a different certificate"** | An older copy is still on the TV. Remove it, or switch on *Override existing app* in Apps2Samsung |
+| **The icon disappears** | Seen on the test TV, cause not known yet. Check in Apps2Samsung whether the app is still installed |
+| **The whole TV through the VPN** | Not possible, Samsung does not allow it. Only the addresses you forward go through Tailscale |
+| **Something does not work** | Open `http://TV_ADDRESS:8081` on your home network. The log is there, with login links hidden |
+
+## Support the project
+
+<p align="center"><a href="https://ko-fi.com/martinfilip"><img src="docs/img/kofi.svg" width="760" alt="This project runs on coffee. Support it on Ko-fi, ko-fi.com/martinfilip"></a></p>
+
+Did it bring your films to the TV? A coffee pays for the next evening of work on this version for older TVs. A star on GitHub helps too.
+
+<details>
+<summary><b>For developers</b></summary>
 
 ```sh
-cat > .env.local <<EOF
-TS_AUTHOR_PW=<your author p12 password>
-TS_DIST_PW=<your distributor p12 password>
-EOF
+make build PROJECT=Tailscale65    # Tizen 6.5, needs the .NET Core 3.1 SDK and Go
+make build                        # Tizen 8
 ```
 
-Other variables you can override (defaults in [Makefile](./Makefile)):
+| Where | What |
+|---|---|
+| `Tailscale/` | shared code: screens, engine, forwards, Jellyfin search |
+| `Tailscale65/` | Tizen 6.5: background service, connection to tailscaled, small JSON reader |
+| `Tailscale65.Smoke/` | tests on .NET Core 3.1 against a real ARM `tailscaled` |
 
-- `TIZEN_STUDIO` -- path to Tizen Studio (default `~/tizen-studio`).
-- `DOTNET` -- path to `dotnet` with the Tizen workload installed.
-- `SIGN_PROFILE` -- security profile name to (re-)create at pack time.
-- `DEVICE` -- sdb serial of the target TV (`sdb devices`). Default `emulator-26101`.
-- `TS_AUTHOR_P12` / `TS_DIST_P12` -- paths to your Samsung-issued certs.
+**Tested before every release:** start and restart of tailscaled, reading its state, changing settings, searching for a server, data through a forward, the QR code. The screens and the service itself can only be tested on a TV.
 
-Then:
+Certificates, manual signing and the rest are in [docs/BUILD.md](docs/BUILD.md).
 
-```sh
-make check-deps   # verify Tizen Studio, .NET workload, certs, sdb device, etc.
-make tailscaled   # cross-compiles tailscaled for ARMv7 into Tailscale/lib/
-make build        # dotnet build → unsigned tpk
-make pack         # signs with the Samsung profile → Tailscale.signed.tpk
-make install      # sdb-installs onto $DEVICE
-make run          # launches the app
-```
+</details>
 
-`make install` chains the previous steps, so `make install run` from
-a clean checkout does everything end-to-end. Run `make check-deps`
-first if you're not sure whether your environment is set up.
+## Thanks and licence
 
-### Connecting to the TV
-
-```sh
-~/tizen-studio/tools/sdb connect <TV_IP>
-~/tizen-studio/tools/sdb devices
-# emulator-26101  device  UN65xxxxxxxx
-```
-
-> sdb prints "failed to connect" even on a successful connection; ignore it
-> and check `sdb devices` instead.
-
-If the TV is on a separate network and only reachable through some
-tunnel, you'll need to terminate the tunnel locally and `sdb connect`
-to a local port.
-
-### Using the app
-
-Once installed, launch from the TV's **Apps** screen.
-
-1. **Logged out** view: pick **Log in**.
-2. The app asks tailscaled for a login URL, generates a QR code, and
-   shows it. Scan with your phone (or open the URL on a laptop) to
-   authenticate against your tailnet.
-3. **Connected** view: hostname, IPv4/IPv6, plus buttons for
-   Disconnect, Advertise as exit node, Sign out, About.
-
-Once "Advertise as exit node" is on, peers on your tailnet can pick
-the TV under their **Exit nodes** menu and route their traffic
-through it.
-
-## Privileges
-
-The app requests:
-
-- `http://tizen.org/privilege/internet` -- to dial DERP and any
-  exit-node-routed destinations.
-- `http://tizen.org/privilege/network.get` -- to query interface info.
-
-No raw sockets, no TUN, no root.
-
-## Repo layout
-
-```
-Tailscale/                .NET (NUI) Tizen TV app
-├── Tailscale.csproj      net6.0-tizen8.0
-├── tizen-manifest.xml    package id, privileges, app type
-├── Program.cs            UI, tailscaled subprocess, view transitions
-├── LocalApi.cs           HTTP-over-AF_UNIX client for tailscaled
-├── lib/                  cross-compiled tailscaled lands here at build (gitignored)
-└── shared/res/           logo + icon assets
-Makefile
-NOTES.md
-```
-
-## Limitations
-
-- The app advertises the TV as an exit node but does **not** route
-  the TV's apps' traffic through Tailscale. (Tizen's app sandbox
-  doesn't grant the privileges that would require.)
-- The app icon and login screen are minimal -- this is a starter
-  version.
-- Tested on a 32" Samsung Full HD F6000F TV running Tizen 8.0 (ARMv7).
-  Other Samsung TV models in dev mode should work but are unverified.
+Built on [tailscale/tailscale-tizen](https://github.com/tailscale/tailscale-tizen) by Tailscale and on the [version by PatrickSt1991](https://github.com/PatrickSt1991/tailscale-tizen), who added the forwards for apps. Licence: BSD 3-Clause, see [LICENSE](LICENSE). Font in the pictures: Saira, SIL Open Font License. Tailscale, Samsung and Jellyfin are trademarks of their owners. Ko-fi supports the author of this version, not Tailscale.
