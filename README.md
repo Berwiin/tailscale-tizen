@@ -70,9 +70,11 @@ Apps on the TV cannot open `100.x` addresses of Tailscale directly. This app ope
 
 ## Support the project
 
-<p align="center"><a href="https://ko-fi.com/martinfilip"><img src="docs/img/kofi.svg" width="760" alt="This project runs on coffee. Support it on Ko-fi, ko-fi.com/martinfilip"></a></p>
+<p align="center"><a href="https://ko-fi.com/martinfilip"><img src="docs/img/kofi.svg" width="760" title="Click or scan the QR code" alt="This project runs on coffee. Support it on Ko-fi, ko-fi.com/martinfilip"></a></p>
 
-Did it bring your films to the TV? A coffee pays for the next evening of work on this version for older TVs. A star on GitHub helps too.
+Click the picture or scan the QR code with your phone.
+
+Did it bring your films to the TV? A coffee pays for the next evening of work on this version for older TVs.
 
 <details>
 <summary><b>For developers</b></summary>
@@ -97,3 +99,13 @@ Certificates, manual signing and the rest are in [docs/BUILD.md](docs/BUILD.md).
 ## Thanks and licence
 
 Built on [tailscale/tailscale-tizen](https://github.com/tailscale/tailscale-tizen) by Tailscale and on the [version by PatrickSt1991](https://github.com/PatrickSt1991/tailscale-tizen), who added the forwards for apps. Licence: BSD 3-Clause, see [LICENSE](LICENSE). Font in the pictures: Saira, SIL Open Font License. Tailscale, Samsung and Jellyfin are trademarks of their owners. Ko-fi supports the author of this version, not Tailscale.
+
+---
+
+<div align="center">
+
+### ⭐ [A star on GitHub helps too](https://github.com/Berwiin/tailscale-tizen)
+
+It costs nothing and helps other owners of older TVs find this project. Thank you!
+
+</div>

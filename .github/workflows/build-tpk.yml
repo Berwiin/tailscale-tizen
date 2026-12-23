@@ -8,13 +8,6 @@ on:
         type: choice
         options: [arm64, arm, amd64, "386"]
         default: arm64
-  push:
-    branches: [main]
-    paths:
-      - 'Tailscale/**'
-      - 'go.mod'
-      - 'go.sum'
-      - 'Makefile'
 
 permissions:
   contents: write

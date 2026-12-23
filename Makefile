@@ -23,14 +23,21 @@ TS_DIST_P12    ?= $(HOME)/tizen-studio-data/keystore/tv-samsung/distributor.p12
 # rely on a persistent keyring, since headless boxes don't have one.
 
 APP_ID    := com.tailscale.tailscale
-APP_VER   := 0.1.0
-TPK_BUILT := Tailscale/bin/Debug/net6.0-tizen8.0/$(APP_ID)-$(APP_VER).tpk
+
+# Which app project to build: Tailscale (Tizen 8+, default) or Tailscale65
+# (Tizen 6.5, 2022 TVs; needs the .NET Core 3.1 SDK and GOARCH=arm).
+PROJECT   ?= Tailscale
+TPK_BUILT  = $(firstword $(shell find $(PROJECT)/bin -name '$(APP_ID)-*.tpk' 2>/dev/null))
 TPK_OUT   := Tailscale.signed.tpk
 
 # Target CPU for the tailscaled binary. Default arm64 (aarch64) = Tizen 8 TVs.
 # Overrides: `make build GOARCH=arm` (32-bit ARMv7 TVs), `GOARCH=amd64` (x86_64
 # TV emulator), `GOARCH=386` (32-bit x86 TV emulator).
+ifeq ($(PROJECT),Tailscale65)
+GOARCH ?= arm
+else
 GOARCH ?= arm64
+endif
 GOARM  ?= 7
 ifeq ($(GOARCH),arm)
 GO_ENV := CGO_ENABLED=0 GOOS=linux GOARCH=arm GOARM=$(GOARM)
@@ -111,7 +118,11 @@ Tailscale/lib/tailscaled: go.mod
 	  -o $(CURDIR)/Tailscale/lib/tailscaled tailscale.com/cmd/tailscaled
 
 build: tailscaled
-	cd Tailscale && $(DOTNET) build
+ifeq ($(PROJECT),Tailscale65)
+	mkdir -p Tailscale65/shared/res
+	cp Tailscale/shared/res/* Tailscale/lib/tailscaled Tailscale65/shared/res/
+endif
+	cd $(PROJECT) && $(DOTNET) build
 
 # Re-sign the dotnet-produced tpk with our Samsung-issued cert. tz/tizen-core
 # stashes the PKCS#12 password via the system secret store: libsecret on
@@ -155,4 +166,4 @@ uninstall:
 	$(SDB) uninstall $(APP_ID)
 
 clean:
-	rm -rf Tailscale/bin Tailscale/obj Tailscale/lib/tailscaled $(TPK_OUT)
+	rm -rf Tailscale/bin Tailscale/obj Tailscale65/bin Tailscale65/obj Tailscale65/shared Tailscale/lib/tailscaled $(TPK_OUT)

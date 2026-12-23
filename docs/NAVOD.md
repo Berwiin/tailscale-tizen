@@ -46,6 +46,18 @@ Adresy `100.x` aplikace na televizi přímo neotevřou, proto se jde přes míst
 
 ## Podpoř projekt
 
-<p align="center"><a href="https://ko-fi.com/martinfilip"><img src="img/kofi.svg" width="760" alt="Podpoř projekt na Ko-fi, ko-fi.com/martinfilip"></a></p>
+<p align="center"><a href="https://ko-fi.com/martinfilip"><img src="img/kofi-cs.svg" width="760" alt="Podpoř projekt na Ko-fi, ko-fi.com/martinfilip"></a></p>
 
-Dostal ti tenhle projekt filmy na televizi? Káva zaplatí další večer práce na verzi pro starší televize. Pomůže i hvězdička na GitHubu.
+Klikni na obrázek, nebo naskenuj QR kód telefonem.
+
+Dostal ti tenhle projekt filmy na televizi? Káva zaplatí další večer práce na verzi pro starší televize.
+
+---
+
+<div align="center">
+
+### ⭐ [Pomůže i hvězdička na GitHubu](https://github.com/Berwiin/tailscale-tizen)
+
+Nic nestojí a díky ní projekt najdou další majitelé starších televizí. Děkuju!
+
+</div>

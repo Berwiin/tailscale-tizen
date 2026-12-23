@@ -118,6 +118,27 @@ make run          # launches the app
 a clean checkout does everything end-to-end. Run `make check-deps`
 first if you're not sure whether your environment is set up.
 
+### Tizen 6.5 (2022 TVs)
+
+Tizen 6.5 runs .NET Core 3.1 on 32-bit ARM, so it needs a separate build from
+`Tailscale65/`. It shares the UI code with the Tizen 8 app. Point `DOTNET` at a
+.NET Core 3.1 SDK (no workload needed) and run:
+
+```sh
+make clean
+make install run PROJECT=Tailscale65
+```
+
+Here tailscaled runs in a background service of the same package, so it stays
+connected while other apps are open. The service starts with the app: after the
+TV has been fully powered off, open Tailscale once.
+
+TV apps can't open `100.x` tailnet addresses directly. Use **App routing** >
+**Find Jellyfin on my tailnet**, then point the Jellyfin app at the
+`http://127.0.0.1:<port>` address it shows.
+
+The "Build Tizen 6.5 .tpk" workflow produces the same package.
+
 ### Connecting to the TV
 
 ```sh
@@ -165,9 +186,14 @@ Tailscale/                .NET (NUI) Tizen TV app
 ├── Tailscale.csproj      net6.0-tizen8.0
 ├── tizen-manifest.xml    package id, privileges, app type
 ├── Program.cs            UI, tailscaled subprocess, view transitions
+├── Engine.cs             starts and supervises tailscaled and the forwards
 ├── LocalApi.cs           HTTP-over-AF_UNIX client for tailscaled
 ├── lib/                  cross-compiled tailscaled lands here at build (gitignored)
 └── shared/res/           logo + icon assets
+Tailscale65/              Tizen 6.5 build of the same app (tizen90, .NET Core 3.1)
+├── EngineService.cs      background service that hosts tailscaled
+├── LocalApi.cs           LocalAPI client without the .NET 5+ socket APIs
+└── MiniJson.cs           stand-in for System.Text.Json.Nodes
 Makefile
 NOTES.md
 ```

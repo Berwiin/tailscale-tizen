@@ -1,0 +1,41 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    Tizen 6.5 build (2022 TVs): TizenFX API level 9 on .NET Core 3.1.
+
+    The UI and app logic are shared with ../Tailscale. The LocalAPI
+    transport and JSON handling differ, because the Tizen 8 versions need .NET 6,
+    and tailscaled runs in a service app (EngineService.cs).
+    Builds with the .NET Core 3.1 SDK; later SDKs don't know the tizen90 TFM.
+  -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>tizen90</TargetFramework>
+    <RootNamespace>Tailscale</RootNamespace>
+    <AssemblyName>Tailscale</AssemblyName>
+    <DebugType>portable</DebugType>
+    <LangVersion>8.0</LangVersion>
+    <DefineConstants>$(DefineConstants);TIZEN65</DefineConstants>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Tizen.NET.Sdk" Version="1.1.9" />
+    <PackageReference Include="Tizen.NET" Version="9.0.0.16760" />
+    <PackageReference Include="QRCoder" Version="1.6.0" />
+    <!-- QRCoder pulls in newer copies of assemblies that .NET Core 3.1 already
+         carries. Its PNG path doesn't need them, so keep them out of the app
+         rather than risk a version conflict on the TV. -->
+    <PackageReference Include="System.Drawing.Common" Version="5.0.3" ExcludeAssets="runtime;runtimeTargets" />
+    <PackageReference Include="System.Text.Encoding.CodePages" Version="5.0.0" ExcludeAssets="runtime;runtimeTargets" />
+    <PackageReference Include="System.Runtime.CompilerServices.Unsafe" Version="5.0.0" ExcludeAssets="runtime;runtimeTargets" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Compile Include="..\Tailscale\*.cs" Exclude="..\Tailscale\LocalApi.cs" LinkBase="Shared" />
+  </ItemGroup>
+
+  <!-- shared/res (logos, icon and tailscaled itself) is staged by `make build`
+       before dotnet runs: the SDK globs it during evaluation, so files created
+       by a build target would be missed. -->
+
+</Project>

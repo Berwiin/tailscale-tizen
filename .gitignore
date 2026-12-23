@@ -12,6 +12,7 @@
 # Tailscale staged binaries (cross-compiled into lib/ at build time)
 /Tailscale/lib/tailscaled
 /Tailscale/lib/tailscale
+/Tailscale65/shared/
 
 # Signed packages
 *.signed.tpk

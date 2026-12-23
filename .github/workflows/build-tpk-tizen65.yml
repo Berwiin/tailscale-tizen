@@ -1,0 +1,101 @@
+name: Build Tizen 6.5 .tpk
+
+# Tailscale65/ targets tizen90 (Tizen 6.5, 2022 TVs) with the classic
+# Tizen.NET.Sdk, which needs the .NET Core 3.1 SDK. That SDK depends on
+# libssl1.1/ICU versions that newer runners lack, hence invariant globalization
+# and ubuntu-22.04.
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - 'Tailscale65/**'
+      - 'Tailscale65.Smoke/**'
+      - 'Tailscale/**'
+      - 'go.mod'
+      - 'go.sum'
+      - 'Makefile'
+      - '.github/workflows/build-tpk-tizen65.yml'
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    permissions:
+      contents: write   # for the release on main
+    runs-on: ubuntu-22.04
+    env:
+      DOTNET_CLI_TELEMETRY_OPTOUT: 1
+      DOTNET_SYSTEM_GLOBALIZATION_INVARIANT: 1
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '3.1.x'
+
+      # setup-dotnet leaves the runner's newer SDKs in place; pin 3.1.
+      - name: Select the .NET Core 3.1 SDK
+        run: |
+          v=$(dotnet --list-sdks | awk '/^3\.1\./{print $1}' | tail -1)
+          printf '{"sdk":{"version":"%s","rollForward":"disable"}}\n' "$v" > global.json
+          dotnet --version
+
+      - name: Build
+        run: make build PROJECT=Tailscale65 DOTNET="$(command -v dotnet)"
+
+      - name: Check the package
+        run: |
+          f=$(find Tailscale65/bin -name '*.tpk' | head -n 1)
+          test -n "$f"
+          cp "$f" Tailscale-tizen65-arm.tpk
+          unzip -l "$f"
+          ! unzip -l "$f" | grep -E 'bin/System\.'
+          grep -oE '"Tizen.NET[^"]*/[0-9.]+"' Tailscale65/obj/project.assets.json | sort -u
+          unzip -l "$f" | grep -q 'shared/res/tailscaled$'
+          unzip -p "$f" shared/res/tailscaled > /tmp/tailscaled
+          file /tmp/tailscaled | grep 'ARM.*statically linked'
+
+      # Same .NET Core version as the TV, talking to the packaged ARM tailscaled.
+      - name: Smoke test
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq qemu-user-static binfmt-support
+          chmod +x /tmp/tailscaled && /tmp/tailscaled --version
+          timeout 300 dotnet run -p Tailscale65.Smoke/Smoke.csproj -- /tmp/tailscaled
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Tailscale-tizen65-arm
+          path: Tailscale-tizen65-arm.tpk
+
+      - name: Read the version
+        if: github.ref == 'refs/heads/main'
+        id: version
+        run: |
+          v=$(grep -oE ' version="[0-9]+(\.[0-9]+)+"' Tailscale65/tizen-manifest.xml | head -n 1 | cut -d'"' -f2)
+          test -n "$v" && echo "v=$v" >> "$GITHUB_OUTPUT"
+
+      - uses: softprops/action-gh-release@v2
+        if: github.ref == 'refs/heads/main'
+        with:
+          tag_name: v${{ steps.version.outputs.v }}
+          target_commitish: ${{ github.sha }}
+          name: Tailscale for Tizen 6.5, version ${{ steps.version.outputs.v }}
+          make_latest: true
+          files: Tailscale-tizen65-arm.tpk
+          body: |
+            **Tailscale for 2022 Samsung TVs with Tizen 6.5.** Download `Tailscale-tizen65-arm.tpk` and install it with [Apps2Samsung](https://github.com/Apps2Samsung/Apps2Samsung).
+
+            * Tailscale runs in a background service, made to stay connected while other apps are open
+            * **App routing** finds Jellyfin on your tailnet and shows the address for the Jellyfin app
+            * the service starts tailscaled again if it crashes
+
+            Experimental: this version passes the automatic tests and is not confirmed on a TV yet. [How to install it](https://github.com/Berwiin/tailscale-tizen#how-to-get-it) | [Česky](https://github.com/Berwiin/tailscale-tizen/blob/main/docs/NAVOD.md)
+
+            If it helped you, you can [buy me a coffee](https://ko-fi.com/martinfilip).
