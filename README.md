@@ -140,8 +140,9 @@ make clean
 make install run PROJECT=Tailscale65
 ```
 
-Here tailscaled runs in a background service of the same package, so it stays
-connected while other apps are open. The service starts with the app: after the
+Here tailscaled runs in a background service of the same package, meant to keep
+it connected while other apps are open. Status: version 0.1.0, without the
+service, was confirmed on a QE43QN90B; the service is not confirmed on a TV yet. The service starts with the app: after the
 TV has been fully powered off, open Tailscale once.
 
 TV apps can't open `100.x` tailnet addresses directly. Use **App routing** >

@@ -23,6 +23,8 @@ permissions:
 
 jobs:
   build:
+    permissions:
+      contents: write   # for the release on main
     runs-on: ubuntu-22.04
     env:
       DOTNET_CLI_TELEMETRY_OPTOUT: 1
@@ -71,3 +73,22 @@ jobs:
         with:
           name: Tailscale-tizen65-arm
           path: Tailscale-tizen65-arm.tpk
+
+      # A release of its own, never "latest": the Apps2Samsung catalog takes any
+      # .tpk from the latest release, and that one has to stay the Tizen 8 build.
+      - name: Compute release tag
+        if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+        id: tag
+        run: echo "tag=tizen65-$(git rev-parse --short HEAD)" >> "$GITHUB_OUTPUT"
+
+      - uses: softprops/action-gh-release@v2
+        if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+        with:
+          tag_name: ${{ steps.tag.outputs.tag }}
+          target_commitish: ${{ github.sha }}
+          name: Tizen 6.5 .tpk (${{ steps.tag.outputs.tag }})
+          make_latest: false
+          files: Tailscale-tizen65-arm.tpk
+          body: |
+            Unsigned `.tpk` for Tizen 6.5 TVs (2022 models), tailscaled for arm/v7.
+            For Tizen 8 use the latest release instead.
