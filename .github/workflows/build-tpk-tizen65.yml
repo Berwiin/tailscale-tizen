@@ -78,7 +78,7 @@ jobs:
         if: github.ref == 'refs/heads/main'
         id: version
         run: |
-          v=$(grep -oE ' version="[0-9]+(\.[0-9]+)+"' Tailscale65/tizen-manifest.xml | head -n 1 | cut -d'"' -f2)
+          v=$(sed -nE 's/^<manifest .* version="([0-9.]+)".*/\1/p' Tailscale65/tizen-manifest.xml)
           test -n "$v" && echo "v=$v" >> "$GITHUB_OUTPUT"
 
       - uses: softprops/action-gh-release@v2
