@@ -129,7 +129,14 @@ make run          # launches the app
 a clean checkout does everything end-to-end. Run `make check-deps`
 first if you're not sure whether your environment is set up.
 
-### Tizen 6.5 (2022 TVs)
+### Older Tizen: 6.5 and 7.0 (2022 and 2023 TVs)
+
+| Tizen | TVs | |
+|---|---|---|
+| 8.0 and newer | 2024+ | use the default build |
+| 7.0 | 2023 | `Tailscale65/`, should work, not tested |
+| 6.5 | 2022 | `Tailscale65/`, tested on a QE43QN90B |
+| 6.0 and older | 2021 and earlier | not supported, the UI needs TizenFX API level 9 |
 
 Tizen 6.5 runs .NET Core 3.1 on 32-bit ARM, so it needs a separate build from
 `Tailscale65/`. It shares the UI code with the Tizen 8 app. Point `DOTNET` at a
